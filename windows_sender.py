@@ -389,7 +389,8 @@ if args.file_clipboard:
             file_actions.put(("mac", (message.get("id"), message.get("status"))))
 
     file_peer = FileClipboard(key, lambda data: wire.send(45558, data),
-                              windows_clipboard.sequence, clipboard_complete, peer_command)
+                              windows_clipboard.sequence, clipboard_complete, peer_command,
+                              lambda value: file_actions.put(("text", value)))
 
 try:
     keyboard_listener.start()
@@ -436,13 +437,22 @@ try:
             paths = windows_clipboard.files() if revision != file_peer.last_sequence else []
             if paths is not None:
                 file_peer.observe(revision, paths)
+                if revision != file_peer.last_text_sequence:
+                    file_peer.observe_text(revision, "" if file_peer.local_offer else windows_clipboard.text())
+            file_peer.text_tick()
             clipboard_at = time.monotonic() + .65
         try:
             target, result = file_actions.get_nowait()
         except queue.Empty:
             pass
         else:
-            if target == "request":
+            if target == "text":
+                try:
+                    windows_clipboard.publish_text(result, window_id)
+                    file_peer.last_text_sequence = windows_clipboard.sequence()
+                except OSError as error:
+                    print(f"Could not publish copied text: {error}", flush=True)
+            elif target == "request":
                 mac_request_at = time.monotonic()
                 file_peer.control("paste", id=result)
             elif target == "windows":

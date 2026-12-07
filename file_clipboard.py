@@ -16,16 +16,22 @@ from file_transfer import HEADER, MAGIC, receive_file, send_file
 
 MAX_FILES = 8
 MAX_SIZE = 256 * 1024 * 1024
+MAX_TEXT = 700
 CONTROL = b"VFC1"
 
 
 class FileClipboard:
-    def __init__(self, key, send, clipboard_sequence, completed, peer_command=None):
+    def __init__(self, key, send, clipboard_sequence, completed, peer_command=None, text_received=None):
         self.key = key
         self.send = send
         self.clipboard_sequence = clipboard_sequence
         self.completed = completed
         self.peer_command = peer_command
+        self.text_received = text_received
+        self.last_text_sequence = None
+        self.local_text = None
+        self.text_repeats = 0
+        self.seen_text = OrderedDict()
         self.local_offer = None
         self.remote_offer = None
         self.last_sequence = None
@@ -67,6 +73,29 @@ class FileClipboard:
         else:
             self.control("ping")
 
+    def observe_text(self, sequence, text):
+        """Offer short copied text (such as a link) to the peer; None means the clipboard was busy."""
+        if text is None:
+            return
+        with self.lock:
+            if sequence == self.last_text_sequence:
+                return
+            self.last_text_sequence = sequence
+            if text and len(text.encode("utf-8")) <= MAX_TEXT:
+                self.local_text = (uuid4().hex, text)
+                self.text_repeats = 4
+            else:
+                self.local_text = None
+                self.text_repeats = 0
+
+    def text_tick(self):
+        with self.lock:
+            if not self.local_text or self.text_repeats <= 0:
+                return
+            self.text_repeats -= 1
+            identifier, text = self.local_text
+        self.control("text", id=identifier, text=text)
+
     def feed(self, data):
         if data.startswith(MAGIC) and len(data) >= HEADER.size:
             identifier = HEADER.unpack_from(data)[1]
@@ -102,6 +131,21 @@ class FileClipboard:
                 with self.lock:
                     self.last_peer_packet = time.monotonic()
                     self.remote_offer = None
+            elif kind == "text":
+                identifier = UUID(hex=message["id"]).hex
+                text = message["text"]
+                if (not isinstance(text, str) or not text or "\0" in text
+                        or len(text.encode("utf-8")) > MAX_TEXT):
+                    return
+                with self.lock:
+                    self.last_peer_packet = time.monotonic()
+                    if identifier in self.seen_text:
+                        return
+                    self.seen_text[identifier] = None
+                    if len(self.seen_text) > 64:
+                        self.seen_text.popitem(last=False)
+                if self.text_received:
+                    self.text_received(text)
             elif kind == "request":
                 self._serve(UUID(hex=message["token"]), message["id"], message["index"])
             elif self.peer_command and kind in ("paste", "paste-result"):

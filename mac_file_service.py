@@ -51,6 +51,18 @@ def finish(request, result):
     peer.control("paste-result", id=request, status=last_result)
 
 
+def text_arrived(value):
+    global clipboard_sequence
+    try:
+        subprocess.run([str(helper), "writetext"], input=value.encode("utf-8"), check=True, timeout=4)
+        board = json.loads(subprocess.check_output([str(helper), "read"], timeout=3))
+        clipboard_sequence = board["sequence"]
+        with peer.lock:
+            peer.last_text_sequence = clipboard_sequence
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Text paste failed: {error}", file=sys.stderr)
+
+
 def command(kind, message):
     global last_paste, last_result, paste_app
     request = message.get("id")
@@ -76,9 +88,12 @@ def refresh():
     clipboard_sequence = board["sequence"]
     clipboard_app = board["app"]
     peer.observe(clipboard_sequence, [Path(path) for path in board["paths"]])
+    if not board["paths"] and clipboard_sequence != peer.last_text_sequence:
+        peer.observe_text(clipboard_sequence, board.get("text", ""))
+    peer.text_tick()
 
 
-peer = FileClipboard(key, send, lambda: clipboard_sequence, finish, command)
+peer = FileClipboard(key, send, lambda: clipboard_sequence, finish, command, text_arrived)
 next_poll = 0
 while True:
     if interface and time.monotonic() >= next_poll:

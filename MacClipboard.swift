@@ -11,6 +11,7 @@ case "read":
     let paths = objects.compactMap { ($0 as? URL)?.path }
     let data = try JSONSerialization.data(withJSONObject: [
         "sequence": pasteboard.changeCount, "paths": paths,
+        "text": pasteboard.string(forType: .string) ?? "",
         "app": NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0,
     ])
     FileHandle.standardOutput.write(data)
@@ -19,6 +20,11 @@ case "write":
     guard !files.isEmpty else { exit(2) }
     pasteboard.clearContents()
     guard pasteboard.writeObjects(files) else { exit(1) }
+case "writetext":
+    let input = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    guard !input.isEmpty else { exit(2) }
+    pasteboard.clearContents()
+    guard pasteboard.setString(input, forType: .string) else { exit(1) }
 default:
     exit(2)
 }

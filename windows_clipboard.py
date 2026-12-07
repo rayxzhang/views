@@ -7,6 +7,7 @@ import struct
 
 
 CF_HDROP = 15
+CF_UNICODETEXT = 13
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 shell32 = ctypes.windll.shell32
@@ -43,6 +44,50 @@ def files():
         return paths
     finally:
         user32.CloseClipboard()
+
+
+def text():
+    if not user32.OpenClipboard(None):
+        return None
+    try:
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return ""
+        address = kernel32.GlobalLock(handle)
+        if not address:
+            return ""
+        try:
+            return ctypes.wstring_at(address)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def publish_text(value, owner):
+    data = (value + "\0").encode("utf-16le")
+    handle = kernel32.GlobalAlloc(2, len(data))
+    if not handle:
+        raise ctypes.WinError()
+    try:
+        address = kernel32.GlobalLock(handle)
+        if not address:
+            raise ctypes.WinError()
+        try:
+            ctypes.memmove(address, data, len(data))
+        finally:
+            kernel32.GlobalUnlock(handle)
+        if not user32.OpenClipboard(wintypes.HWND(owner)):
+            raise OSError("Windows clipboard is busy")
+        try:
+            if not user32.EmptyClipboard() or not user32.SetClipboardData(CF_UNICODETEXT, handle):
+                raise OSError("Could not publish text to the Windows clipboard")
+            handle = None
+        finally:
+            user32.CloseClipboard()
+    finally:
+        if handle:
+            kernel32.GlobalFree(handle)
 
 
 def publish(paths, owner):
